@@ -1,0 +1,81 @@
+name: Release
+
+on:
+  release:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version'
+        required: true
+        type: string
+
+env:
+  JAVA_VERSION: '17'
+
+jobs:
+  build-release:
+    name: Build Release
+    runs-on: ubuntu-latest
+    
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_DB: learning_platform_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v4
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: 'temurin'
+          cache: maven
+
+      - name: Run tests
+        env:
+          DB_URL: jdbc:postgresql://localhost:5433/learning_platform_test
+          DB_USERNAME: postgres
+          DB_PASSWORD: postgres
+          SPRING_PROFILES_ACTIVE: test
+        run: mvn clean test
+
+      - name: Build application
+        run: mvn clean package -DskipTests
+
+      - name: Create release artifacts
+        run: |
+          mkdir -p release
+          cp target/*.jar release/
+          cp docker-compose.yml release/
+          cp Dockerfile release/
+          cp .env.example release/
+          cp README.md release/
+          tar -czf learning-platform-release.tar.gz release/
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-artifacts
+          path: learning-platform-release.tar.gz
+          retention-days: 90
+
+      - name: Create GitHub Release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v1
+        with:
+          files: learning-platform-release.tar.gz
+          draft: false
+          prerelease: false
